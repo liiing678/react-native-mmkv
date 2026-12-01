@@ -27,7 +27,11 @@ export function useMMKVObject<T>(
 
   const value = useMemo(() => {
     if (json == null) return undefined
-    return JSON.parse(json) as T
+    try {
+      return JSON.parse(json) as T
+    } catch {
+      return undefined
+    }
   }, [json])
 
   const setValue = useCallback(
@@ -35,7 +39,11 @@ export function useMMKVObject<T>(
       if (v instanceof Function) {
         setJson((currentJson) => {
           const currentValue =
-            currentJson != null ? (JSON.parse(currentJson) as T) : undefined
+            currentJson != null
+              ? (() => {
+                  try { return JSON.parse(currentJson) as T } catch { return undefined }
+                })()
+              : undefined
           const newValue = v(currentValue)
           // Store the Object as a serialized Value or clear the value
           return newValue != null ? JSON.stringify(newValue) : undefined

@@ -89,7 +89,9 @@ export function createMMKV(
       const storage = getLocalStorage()
       const value = storage.getItem(prefixedKey(key))
       if (value == null) return undefined
-      return Number(value)
+      if (value === '') return undefined
+      const num = Number(value)
+      return isNaN(num) ? undefined : num
     },
     getBoolean: (key) => {
       const storage = getLocalStorage()
