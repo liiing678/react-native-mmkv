@@ -8,6 +8,7 @@
 #include "HybridMMKV.hpp"
 #include "MMKVTypes.hpp"
 #include "MMKVValueChangedListenerRegistry.hpp"
+#include "MMKVInstanceRegistry.hpp"
 #include "ManagedMMBuffer.hpp"
 #include <NitroModules/NitroLogger.hpp>
 
@@ -24,6 +25,7 @@ HybridMMKV::HybridMMKV(const Configuration& config) : HybridObject(TAG) {
   std::string rootPath = config.path.value_or("");
   std::string* rootPathPtr = rootPath.size() > 0 ? &rootPath : nullptr;
   bool compareBeforeSet = config.compareBeforeSet.value_or(false);
+  _encryptionKey = encryptionKey;
 
   MMKVConfig mmkvConfig{.mode = mmkvMode,
                         .aes256 = useAes256Encryption,
@@ -64,6 +66,31 @@ HybridMMKV::HybridMMKV(const Configuration& config) : HybridObject(TAG) {
     }
 
     throw std::runtime_error("Failed to create MMKV instance!");
+  }
+
+  // Key rotation detection: if a different encryption key was previously registered
+  // for this mmap ID, re-encrypt the existing data with the new key now.
+  if (hasEncryptionKey && MMKVInstanceRegistry::hasInstance(config.id)) {
+    std::string existingKey = MMKVInstanceRegistry::getEncryptionKey(config.id);
+    if (!existingKey.empty() && existingKey != encryptionKey) {
+      Logger::log(LogLevel::Info, TAG, "Key rotation detected for \"%s\": re-encrypting with new key...", config.id.c_str());
+      bool success = instance->reKey(encryptionKey, useAes256Encryption);
+      if (success) {
+        MMKVInstanceRegistry::updateEncryptionKey(config.id, encryptionKey);
+        Logger::log(LogLevel::Info, TAG, "Successfully re-encrypted \"%s\" with new key", config.id.c_str());
+      } else {
+        Logger::log(LogLevel::Error, TAG, "Failed to re-encrypt \"%s\" with new key!", config.id.c_str());
+      }
+    }
+  }
+
+  // Register this instance with its encryption key
+  MMKVInstanceRegistry::registerInstance(config.id, instance, encryptionKey);
+}
+
+HybridMMKV::~HybridMMKV() {
+  if (instance != nullptr) {
+    MMKVInstanceRegistry::unregisterInstance(instance->mmapID());
   }
 }
 
@@ -215,6 +242,8 @@ void HybridMMKV::encrypt(const std::string& key, std::optional<EncryptionType> e
   if (!successful) {
     throw std::runtime_error("Failed to encrypt MMKV instance!");
   }
+  // Sync the registry after explicit encrypt/recrypt
+  MMKVInstanceRegistry::updateEncryptionKey(instance->mmapID(), key);
 }
 
 void HybridMMKV::decrypt() {
@@ -222,6 +251,8 @@ void HybridMMKV::decrypt() {
   if (!successful) [[unlikely]] {
     throw std::runtime_error("Failed to decrypt MMKV instance!");
   }
+  // Sync the registry after explicit decrypt
+  MMKVInstanceRegistry::updateEncryptionKey(instance->mmapID(), "");
 }
 
 void HybridMMKV::trim() {

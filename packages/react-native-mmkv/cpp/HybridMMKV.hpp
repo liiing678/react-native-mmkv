@@ -10,12 +10,14 @@
 #include "Configuration.hpp"
 #include "HybridMMKVSpec.hpp"
 #include "MMKVTypes.hpp"
+#include <string>
 
 namespace margelo::nitro::mmkv {
 
 class HybridMMKV final : public HybridMMKVSpec {
 public:
   explicit HybridMMKV(const Configuration& configuration);
+  ~HybridMMKV();
 
 public:
   // Properties
@@ -54,6 +56,7 @@ private:
 
 private:
   MMKV* instance;
+  std::string _encryptionKey;
 };
 
 } // namespace margelo::nitro::mmkv

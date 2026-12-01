@@ -8,6 +8,7 @@
 #include "HybridMMKVFactory.hpp"
 #include "HybridMMKV.hpp"
 #include "MMKVTypes.hpp"
+#include "MMKVInstanceRegistry.hpp"
 
 namespace margelo::nitro::mmkv {
 
@@ -27,6 +28,11 @@ std::shared_ptr<HybridMMKVSpec> HybridMMKVFactory::createMMKV(const Configuratio
 }
 
 bool HybridMMKVFactory::deleteMMKV(const std::string& id) {
+  // Unregister any tracked instance before native storage removal.
+  // The MMKV instance cache will be cleaned by MMKV::removeStorage.
+  while (MMKVInstanceRegistry::hasInstance(id)) {
+    MMKVInstanceRegistry::unregisterInstance(id);
+  }
   return MMKV::removeStorage(id);
 }
 
