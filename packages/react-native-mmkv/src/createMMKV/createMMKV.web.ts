@@ -7,6 +7,23 @@ import {
   LOCAL_STORAGE_KEY_WILDCARD,
 } from '../web/getLocalStorage'
 
+const GENERATION_KEY = '__gen'
+
+interface WrappedValue {
+  v: unknown
+  g: number
+}
+
+function isWrappedValue(obj: unknown): obj is WrappedValue {
+  return (
+    obj != null &&
+    typeof obj === 'object' &&
+    'v' in obj &&
+    'g' in obj &&
+    typeof (obj as WrappedValue).g === 'number'
+  )
+}
+
 export function createMMKV(
   config: Configuration = { id: 'mmkv.default' }
 ): MMKV {
@@ -26,6 +43,7 @@ export function createMMKV(
   }
 
   const keyPrefix = `${config.id}${LOCAL_STORAGE_KEY_WILDCARD}` // mmkv.default\\
+  const generationKey = `${keyPrefix}${GENERATION_KEY}`
   const prefixedKey = (key: string) => {
     if (key.includes('\\')) {
       throw new Error(
@@ -35,18 +53,53 @@ export function createMMKV(
     return `${keyPrefix}${key}`
   }
 
+  const getGeneration = (): number => {
+    const storage = getLocalStorage()
+    const raw = storage.getItem(generationKey)
+    if (raw == null) return 0
+    const parsed = Number(raw)
+    return Number.isFinite(parsed) ? parsed : 0
+  }
+
+  const bumpGeneration = (): number => {
+    const storage = getLocalStorage()
+    const next = getGeneration() + 1
+    storage.setItem(generationKey, String(next))
+    return next
+  }
+
+  const isGenerationStale = (gen: number): boolean => {
+    return gen < getGeneration()
+  }
+
+  const unwrapValue = (raw: string | null): string | undefined => {
+    if (raw == null) return undefined
+    try {
+      const parsed = JSON.parse(raw)
+      if (isWrappedValue(parsed)) {
+        if (isGenerationStale(parsed.g)) return undefined
+        return String(parsed.v)
+      }
+      // Backward compat: raw value without generation wrapper
+      return raw
+    } catch {
+      // Backward compat: raw value (not JSON)
+      return raw
+    }
+  }
+
   const callListeners = (key: string) => {
     listeners.forEach((l) => l(key))
   }
 
-  return {
+  // Capture `this` equivalent for use inside object literal methods
+  const mmkv: MMKV = {
     id: config.id,
     get length(): number {
-      const keys = this.getAllKeys()
-      return keys.length
+      return mmkv.getAllKeys().length
     },
     get size(): number {
-      return this.byteSize
+      return mmkv.byteSize
     },
     get byteSize(): number {
       // estimate - assumes UTF8
@@ -55,12 +108,14 @@ export function createMMKV(
     isReadOnly: false,
     isEncrypted: false,
     clearAll: () => {
+      bumpGeneration()
       const storage = getLocalStorage()
       const keys = Object.keys(storage)
       for (const key of keys) {
-        if (key.startsWith(keyPrefix)) {
+        if (key.startsWith(keyPrefix) && key !== generationKey) {
+          const userKey = key.slice(keyPrefix.length)
           storage.removeItem(key)
-          callListeners(key)
+          callListeners(userKey)
         }
       }
     },
@@ -74,45 +129,56 @@ export function createMMKV(
     set: (key, value) => {
       const storage = getLocalStorage()
       if (key === '') throw new Error('Cannot set a value for an empty key!')
+      const gen = getGeneration()
+      let rawValue: string
       if (value instanceof ArrayBuffer) {
-        storage.setItem(prefixedKey(key), textDecoder.decode(value))
+        rawValue = textDecoder.decode(value)
       } else {
-        storage.setItem(prefixedKey(key), String(value))
+        rawValue = String(value)
       }
+      const wrapped = JSON.stringify({ v: rawValue, g: gen })
+      storage.setItem(prefixedKey(key), wrapped)
       callListeners(key)
     },
     getString: (key) => {
       const storage = getLocalStorage()
-      return storage.getItem(prefixedKey(key)) ?? undefined
+      const raw = storage.getItem(prefixedKey(key))
+      return unwrapValue(raw) ?? undefined
     },
     getNumber: (key) => {
       const storage = getLocalStorage()
-      const value = storage.getItem(prefixedKey(key))
-      if (value == null) return undefined
-      return Number(value)
+      const raw = storage.getItem(prefixedKey(key))
+      const unwrapped = unwrapValue(raw)
+      if (unwrapped == null) return undefined
+      return Number(unwrapped)
     },
     getBoolean: (key) => {
       const storage = getLocalStorage()
-      const value = storage.getItem(prefixedKey(key))
-      if (value == null) return undefined
-      return value === 'true'
+      const raw = storage.getItem(prefixedKey(key))
+      const unwrapped = unwrapValue(raw)
+      if (unwrapped == null) return undefined
+      return unwrapped === 'true'
     },
     getBuffer: (key) => {
       const storage = getLocalStorage()
-      const value = storage.getItem(prefixedKey(key))
-      if (value == null) return undefined
-      return textEncoder.encode(value).buffer
+      const raw = storage.getItem(prefixedKey(key))
+      const unwrapped = unwrapValue(raw)
+      if (unwrapped == null) return undefined
+      return textEncoder.encode(unwrapped).buffer
     },
     getAllKeys: () => {
       const storage = getLocalStorage()
       const keys = Object.keys(storage)
       return keys
         .filter((key) => key.startsWith(keyPrefix))
+        .filter((key) => key !== generationKey)
         .map((key) => key.slice(keyPrefix.length))
+        .filter((key) => mmkv.contains(key))
     },
     contains: (key) => {
       const storage = getLocalStorage()
-      return storage.getItem(prefixedKey(key)) != null
+      const raw = storage.getItem(prefixedKey(key))
+      return unwrapValue(raw) != null
     },
     recrypt: () => {
       throw new Error('`recrypt(..)` is not supported on Web!')
@@ -141,17 +207,18 @@ export function createMMKV(
       }
     },
     importAllFrom: (other) => {
-      const storage = getLocalStorage()
       const keys = other.getAllKeys()
       let imported = 0
       for (const key of keys) {
         const string = other.getString(key)
         if (string != null) {
-          storage.set(key, string)
+          mmkv.set(key, string)
           imported++
         }
       }
       return imported
     },
   }
+
+  return mmkv
 }
