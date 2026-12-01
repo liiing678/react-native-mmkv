@@ -11,9 +11,9 @@ export function createMockMMKV(
   const listeners = new Set<(key: string) => void>()
 
   const notifyListeners = (key: string) => {
-    listeners.forEach((listener) => {
+    for (const listener of [...listeners]) {
       listener(key)
-    })
+    }
   }
 
   return {

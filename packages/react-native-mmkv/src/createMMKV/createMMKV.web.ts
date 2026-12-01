@@ -36,7 +36,9 @@ export function createMMKV(
   }
 
   const callListeners = (key: string) => {
-    listeners.forEach((l) => l(key))
+    for (const l of [...listeners]) {
+      l(key)
+    }
   }
 
   return {

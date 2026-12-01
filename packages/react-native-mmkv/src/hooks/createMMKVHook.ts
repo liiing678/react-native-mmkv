@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useRef, useSyncExternalStore } from 'react'
 import { getDefaultMMKVInstance } from '../createMMKV/getDefaultMMKVInstance'
 import type { MMKV } from '../specs/MMKV.nitro'
 
@@ -14,16 +14,28 @@ export function createMMKVHook<
     instance?: MMKV
   ): [value: T, setValue: (value: TSetAction) => void] => {
     const mmkv = instance ?? getDefaultMMKVInstance()
+    const listenerRef = useRef<{ remove: () => void } | null>(null)
 
     const value = useSyncExternalStore(
       useCallback(
         (onStoreChange: () => void) => {
+          // Always clean up any previous listener before subscribing,
+          // guarding against edge cases where React calls subscribe
+          // without first calling the previous cleanup.
+          if (listenerRef.current != null) {
+            listenerRef.current.remove()
+            listenerRef.current = null
+          }
           const listener = mmkv.addOnValueChangedListener((changedKey) => {
             if (changedKey === key) {
               onStoreChange()
             }
           })
-          return () => listener.remove()
+          listenerRef.current = listener
+          return () => {
+            listenerRef.current = null
+            listener.remove()
+          }
         },
         [key, mmkv]
       ),
